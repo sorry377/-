@@ -1,0 +1,46 @@
+
+name: Extract ZIP and Prepare Website
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "*.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find ZIP
+        id: zip
+        run: |
+          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "ไม่พบไฟล์ ZIP"
+            exit 1
+          fi
+          echo "file=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Extract ZIP
+        run: |
+          mkdir -p public
+          unzip -o "${{ steps.zip.outputs.file }}" -d public
+
+      - name: Show Website Files
+        run: |
+          echo "Website files:"
+          find public -maxdepth 3 -type f
+
+      - name: Upload Website Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-ready
+          path: public/
+          

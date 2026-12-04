@@ -1,0 +1,109 @@
+name: Build and Deploy ChessMind to Render
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'ChessMind.zip'
+      - 'render.yaml'
+      - '.github/workflows/render-deploy.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Extract and validate ChessMind ZIP
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f "ChessMind.zip" ]; then
+            echo "ERROR: ไม่พบ ChessMind.zip ที่ root ของ Repository"
+            exit 1
+          fi
+
+          EXTRACT_DIR="$RUNNER_TEMP/chessmind-project"
+          mkdir -p "$EXTRACT_DIR"
+          unzip -q -o "ChessMind.zip" -d "$EXTRACT_DIR"
+
+          PACKAGE_JSON="$(find "$EXTRACT_DIR" -type f -name package.json -print -quit)"
+          if [ -z "$PACKAGE_JSON" ]; then
+            echo "ERROR: ไม่พบ package.json ใน ChessMind.zip"
+            exit 1
+          fi
+
+          APP_DIR="$(dirname "$PACKAGE_JSON")"
+          for file in server.js public/index.html public/config.js; do
+            if [ ! -f "$APP_DIR/$file" ]; then
+              echo "ERROR: ไม่พบ $file ในโฟลเดอร์โปรเจกต์"
+              exit 1
+            fi
+          done
+
+          echo "app_dir=$APP_DIR" >> "$GITHUB_OUTPUT"
+          echo "ตรวจพบโปรเจกต์ที่: $APP_DIR"
+
+      - name: Install Node dependencies
+        working-directory: ${{ steps.project.outputs.app_dir }}
+        run: npm install --omit=dev
+
+      - name: Check server JavaScript
+        working-directory: ${{ steps.project.outputs.app_dir }}
+        run: npm run check
+
+      - name: Test HTTP health endpoint
+        working-directory: ${{ steps.project.outputs.app_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PORT=3210 node server.js > "$RUNNER_TEMP/chessmind-server.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:3210/health; then
+              echo
+              echo "Health endpoint passed."
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "ERROR: Server did not return HTTP 200 from /health"
+          cat "$RUNNER_TEMP/chessmind-server.log"
+          exit 1
+
+      - name: Trigger Render deployment
+        if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${RENDER_DEPLOY_HOOK_URL:-}" ]; then
+            echo "ERROR: ยังไม่ได้ตั้งค่า GitHub Secret ชื่อ RENDER_DEPLOY_HOOK_URL"
+            echo "ไปที่ Settings > Secrets and variables > Actions แล้วเพิ่ม Secret นี้"
+            exit 1
+          fi
+
+          curl --fail --silent --show-error --request POST "$RENDER_DEPLOY_HOOK_URL"
+          echo
+          echo "ส่งคำสั่ง Deploy ไปยัง Render แล้ว"

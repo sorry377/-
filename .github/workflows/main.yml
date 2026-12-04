@@ -1,80 +1,15 @@
 
-name: Extract ZIP and Deploy Website
+services:
+  - type: web
+    name: chessmind-online
+    runtime: node
+    plan: free
 
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - "*.zip"
+    buildCommand: unzip -o ChessMind-fixed.zip -d . && cd ChessMind && npm install --omit=dev
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+    startCommand: cd ChessMind && npm start
 
-concurrency:
-  group: github-pages
-  cancel-in-progress: true
+    healthCheckPath: /health
 
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Extract ZIP and Prepare Website
-        shell: bash
-        run: |
-          set -e
-
-          ZIP=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
-
-          if [ -z "$ZIP" ]; then
-            echo "ไม่พบไฟล์ ZIP"
-            exit 1
-          fi
-
-          mkdir extracted public
-
-          unzip -o "$ZIP" -d extracted
-
-          INDEX=$(find extracted -type f -iname "index.html" | head -n 1)
-
-          if [ -z "$INDEX" ]; then
-            echo "ไม่พบ index.html ใน ZIP"
-            find extracted -maxdepth 4 -type f
-            exit 1
-          fi
-
-          SITE_DIR=$(dirname "$INDEX")
-
-          cp -a "$SITE_DIR"/. public/
-
-          touch public/.nojekyll
-
-      - name: Upload Website for Deployment
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: public/
-
-      - name: Deploy Website
-        id: deployment
-        uses: actions/deploy-pages@v4
-
-      - name: Show Website Link
-        run: |
-          echo "## เว็บไซต์ของคุณเผยแพร่แล้ว" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "[เปิดเว็บไซต์](${{ steps.deployment.outputs.page_url }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Website URL: ${{ steps.deployment.outputs.page_url }}"
-          
+    autoDeployTrigger: commit
+    

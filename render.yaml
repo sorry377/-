@@ -1,0 +1,62 @@
+services:
+  - type: web
+    name: chessmind-online
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: |
+      set -eu
+
+      ZIP_FILE=""
+      for candidate in "ChessMind.zip" "ChessMind(2).zip" "ChessMind (2).zip"; do
+        if [ -f "$candidate" ]; then
+          ZIP_FILE="$candidate"
+          break
+        fi
+      done
+
+      if [ -z "$ZIP_FILE" ]; then
+        ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit || true)"
+      fi
+
+      if [ -z "$ZIP_FILE" ]; then
+        echo "ERROR: No project ZIP found in repository root"
+        ls -la
+        exit 1
+      fi
+
+      echo "Using archive: $ZIP_FILE"
+      rm -rf .render-source .render-inner .render-app
+      mkdir -p .render-source .render-app
+      unzip -q -o "$ZIP_FILE" -d .render-source
+
+      PACKAGE_JSON="$(find .render-source -type f -name package.json -print -quit || true)"
+      if [ -z "$PACKAGE_JSON" ]; then
+        INNER_ZIP="$(find .render-source -type f -iname '*.zip' -print -quit || true)"
+        if [ -n "$INNER_ZIP" ]; then
+          mkdir -p .render-inner
+          unzip -q -o "$INNER_ZIP" -d .render-inner
+          PACKAGE_JSON="$(find .render-inner -type f -name package.json -print -quit || true)"
+        fi
+      fi
+
+      if [ -z "$PACKAGE_JSON" ]; then
+        echo "ERROR: package.json not found inside the uploaded ZIP"
+        find .render-source .render-inner -maxdepth 5 -type f 2>/dev/null | head -200 || true
+        exit 1
+      fi
+
+      APP_DIR="$(dirname "$PACKAGE_JSON")"
+      for required in server.js public/index.html public/config.js; do
+        if [ ! -f "$APP_DIR/$required" ]; then
+          echo "ERROR: Missing $required in $APP_DIR"
+          exit 1
+        fi
+      done
+
+      cp -a "$APP_DIR"/. .render-app/
+      cd .render-app
+      npm install --omit=dev --no-audit --no-fund
+    startCommand: cd .render-app && npm start
+    healthCheckPath: /health
+    autoDeployTrigger: off
